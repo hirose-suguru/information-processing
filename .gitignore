@@ -3,6 +3,11 @@ pictures/
 test/
 .claude/
 
+# 一時ファイル
+tmp/
+
+.worktrees/
+
 # --- テンプレートから追記 ---
 # ログファイル
 *.log
