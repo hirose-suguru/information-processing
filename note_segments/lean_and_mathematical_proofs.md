@@ -105,24 +105,100 @@ theorem N_sum_formula (n : Nat) :
 
 ## 3. 背理法もコードとして書ける
 
-背理法も Lean で表せます。二重否定の除去、つまり「`¬¬p` なら `p`」を古典論理のもとで示す例です。
+背理法で「√2 は無理数である」と示す証明を考えます。みなさんも1度はこの証明をやったことがあると思います。さらっと説明すると、
+- 有理数は互いに素な整数 `m`, `n`（`n ≠ 0`）を使って `m / n` と表せる
+- √2 が有理数だと仮定したときに`m`, `n` が どちらも2の倍数になる
+- `m`, `n` が互いに素という仮定に反するため矛盾し、√2は無理数であることが示される
+
+という流れです。
+
+
+まず、整数`n`, `m`（`m`は0でない）について、`n / m = √2`なら`n`と`m`がともに2の倍数になる補題を証明します。その後、この補題を使って√2が無理数であることを示します。
 
 ```lean
-open Classical
+-- lean/SqrtTwo/Lemma.lean
+theorem ratio_eq_sqrt_two_implies_even (n m : Nat) (hm : Ne m 0)
+    (h : (n : Real) / m = Real.sqrt (2 : Real)) : And (Dvd.dvd 2 n) (Dvd.dvd 2 m) := by
+  have hm_real : Ne (m : Real) 0 := by exact_mod_cast hm
+  have hSquareReal : (n : Real) ^ 2 = 2 * (m : Real) ^ 2 := by
+    have hRatioSquare : ((n : Real) / m) ^ 2 = 2 := by
+      rw [h, Real.sq_sqrt (by norm_num)]
+    field_simp [hm_real] at hRatioSquare
+    simpa [mul_comm] usng hRatioSquare
+  have hSquare : n ^ 2 = 2 * m ^ 2 := by exact_mod_cast hSquareReal
 
-theorem not_not_elim (p : Prop) : ¬¬p → p := by
-  intro hnn
-  by_contra hn
-  exact hnn hn
+  have hTwoDivNSquare : Dvd.dvd 2 (n ^ 2) := by
+    rw [hSquare]
+    exact Exists.intro (m ^ 2) rfl
+  have hTwoDivN : Dvd.dvd 2 n := Nat.Prime.dvd_of_dvd_pow Nat.prime_two hTwoDivNSquare
+  cases hTwoDivN with
+  | intro k hk =>
+    have hEquation : 2 * (2 * k ^ 2) = 2 * m ^ 2 := by
+      rw [Eq.symm hSquare, hk]
+      ring
+    have hKM : 2 * k ^ 2 = m ^ 2 := by nlinarith [hEquation]
+    have hTwoDivMSquare : Dvd.dvd 2 (m ^ 2) := by
+      rw [Eq.symm hKM]
+      exact Exists.intro (k ^ 2) rfl
+    have hTwoDivM : Dvd.dvd 2 m := Nat.Prime.dvd_of_dvd_pow Nat.prime_two hTwoDivMSquare
+    exact And.intro (Nat.Prime.dvd_of_dvd_pow Nat.prime_two hTwoDivNSquare) hTwoDivM
+```
+まず、この補題の `And (Dvd.dvd 2 n) (Dvd.dvd 2 m)` は `And` が「かつ」で、`Dvd.dvd a b` が `b` を `a` で割り切れる、という意味です。つまり、`m`, `n` がともに2の倍数であるということを言っています。
+
+`have a: b` は `name the fact b as a` みたいな感じです。
+`have hm_real : Ne (m : Real) 0 := by exact_mod_cast hm` は 「仮定の「整数 `m` は 0でない」を用いて良い感じにやると実数全体に拡張した `m` も 0でない」ということを言っています。人間にとっては自明ですが、Leanでは整数と実数は別の型なのでわざわざこのようにして証明しています。
+`rw [h, Real.sq_sqrt (by norm_num)]` は `((n : Real) / m) ^ 2 = 2` を `h: (n : Real) / m = Real.sqrt (2 : Real))` と `Real.sq_sqrt` で良い感じに書き換えるということです。
+まず `h` より `Real.sqrt (2 :Real) ^ 2 = 2` となり、その後 `Real.sq_sqrt` という「`Real.sqrt x` を 2乗すると `x` になる」という自明すぎる定理を使って `2=2` となることで、
+`((n : Real) / m) ^ 2 = 2` が示されました。
+次の `field_simp` の文は `hRealSquare ((n : Real) / m) ^ 2 = 2)` を `hm_real (Ne (m: Real) 0)` を使って綺麗にしましょうっていうことです。
+`simpa [mul_comm] using hRatioSquare` は `mul_comm`(掛け算の交換法則) で `hRatioSquare` を整理するという意味です。
+
+```lean
+-- lean/SqrtTwo.lean
+module
+public import Mathlib.NumberTheory.Real.Irrational
+import SqrtTwo.Lemma
+
+public section
+
+theorem sqrt_two_is_irrational : Irrational (Real.sqrt (2 : Real)) := by
+  unfold Irrational
+  simp only [Set.mem_range, not_exists]
+  intro q hq
+
+  have hq_nonneg : 0 <= q := by
+    have hq_real_nonneg : (0 : Real) <= (q : Real) := by
+      rw [hq]
+      positivity
+    exact_mod_cast hq_real_nonneg
+  have hNumNonneg : 0 <= q.num := Rat.num_nonneg.mpr hq_nonneg
+  have hNumCastReal : (q.num.natAbs : Real) = (q.num : Real) := by
+    change ((q.num.natAbs : Int) : Real) = (q.num : Real)
+    exact congrArg (fun z : Int => (z : Real)) (Int.natAbs_of_nonneg hNumNonneg)
+
+  have hDen : Ne q.den 0 := Rat.den_ne_zero q
+  have hRatio : (q.num.natAbs : Real) / q.den = Real.sqrt (2 : Real) := by
+    calc
+      (q.num.natAbs : Real) / q.den = (q.num : Real) / q.den := by rw [hNumCastReal]
+      _ = (q : Real) := by exact_mod_cast Rat.num_div_den q
+      _ = Real.sqrt (2 : Real) := hq
+  have hEven : And (Dvd.dvd 2 q.num.natAbs) (Dvd.dvd 2 q.den) :=
+    ratio_eq_sqrt_two_implies_even q.num.natAbs q.den hDen hRatio
+
+  have hCoprime : Nat.gcd q.num.natAbs q.den = 1 := by simpa using q.reduced
+  have hTwoDivGcd : Dvd.dvd 2 (Nat.gcd q.num.natAbs q.den) :=
+    Nat.dvd_gcd hEven.1 hEven.2
+  rw [hCoprime] at hTwoDivGcd
+  norm_num at hTwoDivGcd
 ```
 
-`¬p` は「`p` なら矛盾する」という命題です。`hnn : ¬¬p` は「`¬p` なら矛盾する」という前提を表します。
+`ratio_eq_sqrt_two_implies_even`の結論`And (Dvd.dvd 2 n) (Dvd.dvd 2 m)`は、「2が`n`を割り切り、かつ2が`m`を割り切る」という意味です。`Dvd.dvd a b`は`b`が`a`で割り切れること、`And P Q`は命題`P`と`Q`の両方を表します。
 
-1. `intro hnn` で、前提 `¬¬p` の証明を受け取ります。
-2. `by_contra hn` で、結論 `p` の否定 `¬p` を仮定します。
-3. `hnn hn` は、`¬p` の証明を `¬¬p` に渡して矛盾を導きます。
+`have h : P := ...`は、命題`P`を証明し、その証明に`h`という名前を付けます。たとえば、`hm_real`は自然数`m`が0でないという仮定`hm`を実数に移した事実です。分数を二乗した式から分母を払うときに使います。`exact_mod_cast`は、自然数上の仮定を実数上の事実に型変換しています。
 
-この証明は古典論理を使っています。`open Classical` は、そのための古典論理の原理を利用できるようにします。数学の命題を Lean に移すときは、命題そのものだけでなく、どの論理の前提を使っているかも明示できます。
+最後の`sqrt_two_is_irrational`が「√2は無理数」という命題そのものです。Mathlibの`Irrational`は有理数`q`を使って定義されるため、ここでは`q`の分子・分母を補題に渡しています。`q.reduced`により、その分子の絶対値と分母は互いに素です。一方、補題から両方が2で割り切れるので、互いに素という条件に矛盾します。
+
+補題は`lean/SqrtTwo/Lemma.lean`、本題は`lean/SqrtTwo.lean`に分け、本題から補題を`import`しています。プロジェクト直下で`lake build SqrtTwo`を実行すると両方をコンパイルできます。
 
 ## 4. 機械が確かめるもの
 
@@ -134,7 +210,7 @@ Lean が確認する対象は、形式化された命題と、その命題に対
 
 ## 5. AI の数学証明を Lean で確かめる
 
-2026年11月、数学者 Levent Alpöge は、AIのClaudeと取り組み、リーマン予想の証明を見つけたと発表し、Lean 4で書かれた証明を公開しました。LeanとMathlibのコミュニティは、公開された証明と、証明対象の命題がリーマン予想を正しく表しているかを検査したと発表しています。大規模な形式証明を機械が検査できることが、ニュースの大きなポイントです。
+2026年11月、Anthropic に在籍する数学者 Levent Alpöge が、自社のAIであるClaudeと取り組み、リーマン予想の証明を見つけたと発表し、Lean 4で書かれた証明を公開しました。LeanとMathlibのコミュニティは、公開された証明と、証明対象の命題がリーマン予想を正しく表しているかを検査したと発表しています。大規模な形式証明を機械が検査できることが、ニュースの大きなポイントです。
 
 この仕組みでは、形式証明の検査と、命題や定義が人間の意図した数学的主張を正確に表しているかの確認を行います。Lean は前者を機械的に検査し、数学者は後者も含めて証明の内容を読み解きます。
 
